@@ -6,3 +6,6 @@ venv/
 .env
 .vercel/
 /*.html
+
+.vercel
+.env*
