@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>국내 철도 SKM 분석 &amp; 실시간 열차 시뮬레이션</title>
+
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-icon" aria-hidden="true">🚆</span>
+        <div class="brand-text">
+          <h1>국내 철도 SKM 시뮬레이션</h1>
+          <p class="brand-subtitle">EPSG:5179 버퍼 분석 · 연속 열차 이동 관제</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="sim-status-pill" class="status-pill is-running">
+          <span class="status-dot"></span>
+          <span class="status-label">연속 운행 중</span>
+        </span>
+        <button id="btn-fit-bounds" class="btn btn-secondary" type="button" title="전체 노선 보기">
+          🗺️ 전체 보기
+        </button>
+        <a
+          id="btn-download-folium"
+          class="btn btn-secondary desktop-only"
+          href="/download/folium?radius={{ default_radius }}"
+          title="Folium HTML 파일 다운로드"
+        >
+          ⬇ Folium 저장
+        </a>
+        <button
+          id="btn-toggle-panel"
+          class="btn btn-primary mobile-panel-btn"
+          type="button"
+          aria-expanded="false"
+          aria-controls="control-panel"
+        >
+          ⚙ 제어판
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Responsive Workspace -->
+    <main class="workspace">
+      <!-- Backdrop for mobile drawer -->
+      <div id="panel-backdrop" class="panel-backdrop" hidden></div>
+
+      <!-- Sidebar (Desktop) / Slide-up Drawer (Mobile) -->
+      <aside id="control-panel" class="control-panel" aria-label="시뮬레이션 제어 및 분석 패널">
+        <div class="panel-header-mobile">
+          <strong>분석 및 열차 관제 패널</strong>
+          <button id="btn-close-panel" class="btn-icon" type="button" aria-label="패널 닫기">✕</button>
+        </div>
+
+        <div class="panel-scroll">
+          <!-- KPI Summary -->
+          <section class="card">
+            <div class="card-header">
+              <h2>📊 SKM 분석 요약</h2>
+              <span id="badge-radius" class="badge">반경 3,000m</span>
+            </div>
+            <div class="stats-grid">
+              <div class="stat-box">
+                <span class="stat-label">철도 노선</span>
+                <strong id="stat-rail-count" class="stat-value">-</strong>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">운행 열차</span>
+                <strong id="stat-train-count" class="stat-value">-</strong>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">비중첩 면적</span>
+                <strong id="stat-nonoverlap-area" class="stat-value text-blue">-</strong>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">중첩 면적</span>
+                <strong id="stat-overlap-area" class="stat-value text-red">-</strong>
+              </div>
+            </div>
+            <div class="overlap-bar-wrap">
+              <div class="overlap-bar-label">
+                <span>전체 SKM 영역: <strong id="stat-total-area">-</strong></span>
+                <span>중첩 비율: <strong id="stat-overlap-ratio">-</strong></span>
+              </div>
+              <div class="progress-track">
+                <div id="overlap-ratio-bar" class="progress-fill-red" style="width: 0%"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Simulation Controls -->
+          <section class="card">
+            <div class="card-header">
+              <h2>⚡ 연속 이동 시뮬레이션</h2>
+              <span id="badge-speed" class="badge badge-accent">10x</span>
+            </div>
+            <div class="sim-buttons">
+              <button id="btn-play-pause" class="btn btn-primary flex-1" type="button">
+                ⏸ 일시정지
+              </button>
+              <button id="btn-reset-sim" class="btn btn-secondary" type="button">
+                ↺ 초기화
+              </button>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-label">
+                <label for="speed-slider">시뮬레이션 배속</label>
+                <span id="speed-value-text">10배속 (60fps 연속)</span>
+              </div>
+              <input
+                id="speed-slider"
+                type="range"
+                min="1"
+                max="30"
+                step="1"
+                value="10"
+              />
+              <div class="slider-ticks">
+                <span>1x (기본)</span>
+                <span>10x</span>
+                <span>20x</span>
+                <span>30x</span>
+              </div>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-label">
+                <label for="radius-slider">SKM 분석 반경</label>
+                <span id="radius-value-text">3,000 m</span>
+              </div>
+              <input
+                id="radius-slider"
+                type="range"
+                min="1000"
+                max="10000"
+                step="500"
+                value="{{ default_radius }}"
+              />
+              <div class="slider-ticks">
+                <span>1km</span>
+                <span>3km</span>
+                <span>5km</span>
+                <span>10km</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Layer Toggles -->
+          <section class="card">
+            <div class="card-header">
+              <h2>🗂 지도 레이어</h2>
+            </div>
+            <div class="layer-toggles">
+              <label class="toggle-item">
+                <input type="checkbox" id="layer-railways" checked />
+                <span class="swatch swatch-line"></span>
+                <span>철도 노선 및 역</span>
+              </label>
+              <label class="toggle-item">
+                <input type="checkbox" id="layer-non-overlap" checked />
+                <span class="swatch swatch-blue"></span>
+                <span>SKM 비중첩 영역</span>
+              </label>
+              <label class="toggle-item">
+                <input type="checkbox" id="layer-overlap" checked />
+                <span class="swatch swatch-red"></span>
+                <span>SKM 중첩 영역</span>
+              </label>
+              <label class="toggle-item">
+                <input type="checkbox" id="layer-trains" checked />
+                <span class="swatch-emoji">🚆</span>
+                <span>기차 위치 (실시간)</span>
+              </label>
+            </div>
+          </section>
+
+          <!-- Live Train List -->
+          <section class="card">
+            <div class="card-header">
+              <h2>🚄 운행 열차 목록</h2>
+              <button id="btn-unfollow" class="btn-link" type="button" hidden>
+                추적 해제
+              </button>
+            </div>
+            <div id="train-list" class="train-list" aria-live="off">
+              <p class="muted-text">열차 데이터를 불러오는 중...</p>
+            </div>
+          </section>
+
+          <div class="mobile-only-actions">
+            <a
+              id="btn-download-folium-mobile"
+              class="btn btn-secondary btn-full"
+              href="/download/folium?radius={{ default_radius }}"
+            >
+              ⬇ Folium 지도 HTML 다운로드
+            </a>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Map Area -->
+      <section class="map-container" aria-label="철도 SKM 지도">
+        <div id="map"></div>
+
+        <!-- Floating Korean Legend -->
+        <div id="map-legend" class="map-legend">
+          <button id="btn-legend-toggle" class="legend-header" type="button" aria-expanded="true">
+            <span>🚆 국내 철도 SKM 분석 범례</span>
+            <span class="legend-chevron">▾</span>
+          </button>
+          <div class="legend-body">
+            <div class="legend-row">
+              <span class="swatch swatch-line"></span>
+              <span>철도 노선</span>
+            </div>
+            <div class="legend-row">
+              <span class="legend-station legend-station-start"></span>
+              <span>시작역 / <span class="legend-station legend-station-end"></span> 종점역</span>
+            </div>
+            <div class="legend-row">
+              <span class="swatch swatch-red"></span>
+              <span>SKM 중첩 영역</span>
+            </div>
+            <div class="legend-row">
+              <span class="swatch swatch-blue"></span>
+              <span>SKM 비중첩 영역</span>
+            </div>
+            <div class="legend-row">
+              <span class="swatch-emoji">🚆</span>
+              <span>운행 중인 기차 (연속 이동)</span>
+            </div>
+            <hr />
+            <div class="legend-meta">
+              <div>SKM 분석 반경: <strong id="legend-radius">3,000m</strong></div>
+              <div>기차 위치 갱신: <strong>연속 (60fps)</strong></div>
+              <div>데이터 유형: 더미데이터</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Follow Banner -->
+        <div id="follow-banner" class="follow-banner" hidden>
+          <span id="follow-banner-text">열차 추적 중</span>
+          <button id="btn-stop-follow" type="button">해제</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script>
+    window.APP_CONFIG = {
+      defaultRadius: {{ default_radius }}
+    };
+  </script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
